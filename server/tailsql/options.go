@@ -75,6 +75,11 @@ type Options struct {
 	// authorization checks are performed and all requests are permitted.
 	LocalClient LocalClient `json:"-"`
 
+	// If non-nil, OpenDB is used instead of sql.Open to open database/sql
+	// sources. This lets the caller route connections through a custom dialer,
+	// for example the tsnet node, so the database sees the node's identity.
+	OpenDB func(driver, connString string) (*sql.DB, error) `json:"-"`
+
 	// If non-nil, the server will add metrics to this map. The caller is
 	// responsible for ensuring the map is published.
 	Metrics *expvar.Map `json:"-"`
@@ -163,7 +168,7 @@ func (o Options) openSources(ctx context.Context, store *setec.Store) ([]*setec.
 			// We actually only maintain a single value, that is updated in-place.
 			h := &dbHandle{src: spec.Source, label: spec.Label, named: spec.Named}
 			u, err := setec.NewUpdater(ctx, store, spec.Secret, func(secret []byte) (*dbHandle, error) {
-				db, err := openAndPing(spec.Driver, string(secret))
+				db, err := o.openSource(spec.Driver, string(secret))
 				if err != nil {
 					return nil, err
 				}
@@ -202,7 +207,7 @@ func (o Options) openSources(ctx context.Context, store *setec.Store) ([]*setec.
 		}
 
 		// Open and ping the database to ensure it is approximately usable.
-		db, err := openAndPing(spec.Driver, connString)
+		db, err := o.openSource(spec.Driver, connString)
 		if err != nil {
 			return nil, err
 		}
@@ -217,8 +222,20 @@ func (o Options) openSources(ctx context.Context, store *setec.Store) ([]*setec.
 	return srcs, nil
 }
 
+// openSource opens and pings a database source, using o.OpenDB if set.
+func (o Options) openSource(driver, connString string) (*sql.DB, error) {
+	if o.OpenDB != nil {
+		return openWithAndPing(o.OpenDB, driver, connString)
+	}
+	return openAndPing(driver, connString)
+}
+
 func openAndPing(driver, connString string) (*sql.DB, error) {
-	db, err := sql.Open(driver, connString)
+	return openWithAndPing(sql.Open, driver, connString)
+}
+
+func openWithAndPing(open func(string, string) (*sql.DB, error), driver, connString string) (*sql.DB, error) {
+	db, err := open(driver, connString)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", driver, err)
 	} else if err := db.PingContext(context.Background()); err != nil {
