@@ -38,8 +38,11 @@ type BedrockOptions struct {
 
 // Bedrock is a Provider that uses the Bedrock Converse API through an
 // unauthenticated gateway. Converse has no JSON response format, so the
-// model is required to call a single tool whose input schema is the verdict
-// schema, and the tool input is returned as the reply.
+// model is offered a single tool whose input schema is the verdict schema, and
+// the tool input is returned as the reply. Tool choice is left to the model,
+// because some models (such as Claude Sonnet 5.5) reject a forced tool choice;
+// if the model replies in text instead, the text is returned for the reviewer
+// to parse.
 type Bedrock struct {
 	opts BedrockOptions
 }
@@ -109,7 +112,7 @@ func (b *Bedrock) Complete(ctx context.Context, system, user string, schema map[
 	}
 
 	var req converseRequest
-	req.System = []converseText{{Text: system}}
+	req.System = []converseText{{Text: system + "\n\nReport your verdict by calling the " + bedrockToolName + " tool."}}
 	req.Messages = []converseMessage{{Role: "user", Content: []converseText{{Text: user}}}}
 	req.InferenceConfig.MaxTokens = bedrockMaxTokens
 	req.ToolConfig = map[string]any{
@@ -120,7 +123,7 @@ func (b *Bedrock) Complete(ctx context.Context, system, user string, schema map[
 				"inputSchema": map[string]any{"json": schema},
 			},
 		}},
-		"toolChoice": map[string]any{"tool": map[string]any{"name": bedrockToolName}},
+		"toolChoice": map[string]any{"auto": map[string]any{}},
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -159,10 +162,17 @@ func (b *Bedrock) Complete(ctx context.Context, system, user string, schema map[
 	default:
 		return "", fmt.Errorf("unexpected stop reason %q", rsp.StopReason)
 	}
+	var text strings.Builder
 	for _, c := range rsp.Output.Message.Content {
 		if c.ToolUse != nil && c.ToolUse.Name == bedrockToolName {
 			return string(c.ToolUse.Input), nil
 		}
+		if c.Text != nil {
+			text.WriteString(*c.Text)
+		}
 	}
-	return "", errors.New("response has no verdict tool call")
+	if text.Len() > 0 {
+		return text.String(), nil
+	}
+	return "", errors.New("response has no verdict")
 }

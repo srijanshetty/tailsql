@@ -45,9 +45,9 @@ var flags struct {
 	DebugLog    bool   `flag:"debug,Enable very verbose tsnet debug logging"`
 	InitConfig  string `flag:"init-config,Generate a basic configuration file in the given path and exit"`
 	LLMReview   bool   `flag:"llm-review,Ask an LLM to approve each query before it runs"`
-	LLMProvider string `flag:"llm-provider,default=anthropic,LLM provider for --llm-review (anthropic, openai, aperture)"`
+	LLMProvider string `flag:"llm-provider,default=anthropic,LLM provider for --llm-review (anthropic, openai, aperture, aperture-bedrock)"`
 	LLMModel    string `flag:"llm-model,Model for --llm-review (default claude-opus-5-5 for anthropic; required otherwise)"`
-	LLMBaseURL  string `flag:"llm-base-url,Base URL for the LLM provider (required for aperture, e.g. http://ai)"`
+	LLMBaseURL  string `flag:"llm-base-url,Base URL for the LLM provider (required for aperture and aperture-bedrock, e.g. http://ai)"`
 	LLMWrites   bool   `flag:"llm-allow-writes,Let targeted writes run and ask for confirmation on bulk writes (default: read-only)"`
 }
 
@@ -147,8 +147,15 @@ func newLLMProvider() (llmreview.Provider, error) {
 			return nil, errors.New("--llm-base-url and --llm-model are required for provider aperture")
 		}
 		return llmreview.NewAperture(flags.LLMBaseURL, flags.LLMModel), nil
+	case "aperture-bedrock":
+		// For models that Aperture serves only through the Bedrock APIs, such
+		// as "eu.anthropic.claude-sonnet-5-5".
+		if flags.LLMBaseURL == "" || flags.LLMModel == "" {
+			return nil, errors.New("--llm-base-url and --llm-model are required for provider aperture-bedrock")
+		}
+		return llmreview.NewApertureBedrock(flags.LLMBaseURL, flags.LLMModel, nil), nil
 	default:
-		return nil, fmt.Errorf("unknown provider %q (want anthropic, openai, or aperture)", flags.LLMProvider)
+		return nil, fmt.Errorf("unknown provider %q (want anthropic, openai, aperture, or aperture-bedrock)", flags.LLMProvider)
 	}
 }
 
