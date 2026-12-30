@@ -197,6 +197,10 @@ func runTailscaleService(ctx context.Context, opts tailsql.Options) error {
 	}
 	opts.LocalClient = lc // for authentication
 
+	// Reach Postgres sources through the tailnet as this node, so the
+	// database can authenticate and authorize by the node's identity.
+	opts.OpenDB = openDBVia(tsNode.Dial)
+
 	// Make sure the Tailscale node starts up. It might not, if it is a new node
 	// and the user did not provide an auth key.
 	if st, err := tsNode.Up(ctx); err != nil {
